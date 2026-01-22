@@ -6,7 +6,6 @@
 
 ### Guides
 - [[Setup-Guide]]
-- [[Contributing]]
 
 ### Meta
-- [[Roadmap]]
+- [GitHub Repository](https://github.com/proxikal/hydra-mcp)

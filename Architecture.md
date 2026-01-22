@@ -1,67 +1,85 @@
 # Architecture
 
 > [!NOTE]
-> This document describes the high-level design of Hydra.
+> Hydra is designed as a middleware supervisor. It sits between an AI Client (e.g., Claude Desktop) and a Child MCP Server to provide fault tolerance and session stability.
 
 ## System Overview
 
 ```mermaid
 graph TD
-    AI[AI Client] -->|Stdio| Hydra
-    Hydra -->|Stdio| Child[MCP Server]
-    
-    subgraph Hydra Internals
-        Transport[Transport Layer]
-        Sanitizer[Sanitizer]
-        Proxy[Proxy / Orchestrator]
-        Supervisor[Supervisor]
-        StateStore[State Store]
-        Watcher[File Watcher]
+    subgraph Client Space
+        C[AI Client/Claude]
     end
-    
-    Transport --> Sanitizer
-    Sanitizer --> Proxy
-    Proxy --> Supervisor
-    Supervisor --> Child
-    Proxy --> StateStore
-    Proxy --> Watcher
+
+    subgraph Hydra Supervisor
+        T[Transport Layer]
+        S[Sanitizer]
+        P[Proxy/Router]
+        SS[StateStore]
+        SV[Supervisor]
+        W[Watcher]
+    end
+
+    subgraph Server Space
+        MS[Child MCP Server]
+    end
+
+    C <== stdio ==> T
+    T --- S
+    S --- P
+    P <--> SS
+    P <--> SV
+    P <--> W
+    SV <== stdio ==> MS
 ```
 
 ## Core Components
 
-### 1. Transport & Sanitizer
-- **Responsibility:** Protocol detection (LSP vs NDJSON) and preventing stdout pollution.
-- **Key Files:** `internal/transport`, `internal/sanitizer`
-- **Logic:** Sanitizer inspects every chunk. If it's valid JSON-RPC, it passes. If it's "pollution" (console logs), it's captured or discarded.
+### 1. Proxy & Router
+- **Responsibility:** The brain of Hydra. It manages the message flow, injects `hydra_*` tools, and maintains the internal state machine.
+- **Key Files:** `internal/proxy/proxy.go`, `internal/proxy/router.go`
+- **State Machine:** Manages transitions between `STOPPED`, `STARTING`, `RUNNING`, `RESTARTING`, and `FAILED`.
 
 ### 2. Supervisor
-- **Responsibility:** Process lifecycle management.
-- **Key Files:** `internal/supervisor`
-- **Features:** Tree kill (handling zombie processes), Crash loop detection.
+- **Responsibility:** Low-level process management. Handles spawning, SIGTERM/SIGKILL sequences, and crash-loop detection.
+- **Key Files:** `internal/supervisor/supervisor.go`, `internal/supervisor/process.go`
+- **Feature:** Implements "Tree Kill" to ensure orphaned child processes are cleaned up.
 
-### 3. Proxy & StateStore
-- **Responsibility:** The brain of Hydra. Maintains state across restarts.
-- **Key Files:** `internal/proxy`, `internal/statestore`
-- **Capabilities:**
-    - **Optimistic Hot-Reload:** Queues requests while restarting.
-    - **Context Resurrection:** Replays `initialize` and subscriptions.
+### 3. Sanitizer
+- **Responsibility:** Prevents "STDIO Pollution". It separates valid JSON-RPC 2.0 messages from debug logs or stack traces printed by the child server.
+- **Key Files:** `internal/sanitizer/sanitizer.go`, `internal/sanitizer/classifier.go`
+- **Logic:** Chunks are classified as `ChunkJSONRPC` (forwarded) or `ChunkPollution` (converted to MCP log notifications or discarded).
 
-## State Machine
+### 4. Watcher & Debouncer
+- **Responsibility:** Monitors the filesystem for changes and triggers "Optimistic Hot-Reloads".
+- **Key Files:** `internal/watcher/fswatch.go`
+- **Algorithm:** Uses a 500ms debounce with a batching window to handle rapid file writes (e.g., during `npm install` or `git checkout`).
+
+## Data Flow (Hot-Reload)
+
+The following diagram illustrates how Hydra maintains session persistence during a server restart.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> STOPPED
-    STOPPED --> STARTING: hydra run
-    STARTING --> RUNNING: init response
-    RUNNING --> RESTARTING: File Change / Crash
-    RESTARTING --> RUNNING: Success
-    RESTARTING --> FAILED: Crash Loop
-    FAILED --> STOPPED: hydra recover
+sequenceDiagram
+    participant C as AI Client
+    participant H as Hydra
+    participant S as Child Server
+
+    Note over H: State: RUNNING
+    H->>W: File Change Detected
+    Note over H: State: RESTARTING
+    H->>S: SIGTERM
+    S-->>H: Process Exit
+    H->>S: Spawn New Process
+    S-->>H: Stdio Ready
+    H->>S: Replay Initialize Params (from StateStore)
+    S-->>H: Initialize Response
+    H->>S: Resurrect Subscriptions
+    H->>C: notifications/tools/list_changed
+    Note over H: State: RUNNING
 ```
 
-### States
-- **STOPPED:** No child process.
-- **STARTING:** Child spawned, waiting for initialization.
-- **RUNNING:** Healthy.
-- **RESTARTING:** Transient state during hot-reload. Requests are queued.
-- **FAILED:** Detected crash loop (e.g., Syntax Error). Requires manual intervention (or `hydra_force_restart`).
+## Design Decisions
+- **Why Go?** Low-overhead concurrency for handling multiple stdio streams and high-performance process management.
+- **Why stdio?** Native compatibility with the MCP specification and effortless integration with Claude Desktop.
+- **Trade-offs:** By acting as a proxy, Hydra adds a sub-millisecond latency overhead, which is negligible compared to the 10s of seconds saved during crash recovery.

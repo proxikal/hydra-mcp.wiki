@@ -1,49 +1,66 @@
 # Setup Guide
 
+> [!NOTE]
+> Hydra is a Go-based binary. It is designed to be installed once and used to wrap any MCP server.
+
 ## Prerequisites
-- **Go:** v1.23+
-- **Make**
+- **Go:** 1.25 or higher
+- **Operating System:** Linux, macOS, or Windows (WSL recommended)
 
 ## Installation
 
-### 1. Clone the Repository
+### 1. Build from Source
 ```bash
 git clone https://github.com/proxikal/hydra-mcp.git
 cd hydra-mcp
-```
-
-### 2. Build
-```bash
 make build
 ```
-This will produce the `hydra` binary in `bin/hydra`.
+The binary will be available at `./bin/hydra`.
 
-## Usage
+### 2. Global Install
+To use Hydra from anywhere, move the binary to your path:
+```bash
+mv bin/hydra /usr/local/bin/
+```
 
-### 1. Global Configuration
-Hydra uses a simple JSON config.
+## Configuration
+
+Hydra can be configured via flags or environment variables.
+
+### Example: Wrapping a Python MCP Server
+To supervise a server with hot-reload enabled:
+
+```bash
+hydra run \
+  --command "python server.py" \
+  --watch "." \
+  --env "DEBUG=1"
+```
+
+## Claude Desktop Integration
+
+To use Hydra with Claude Desktop, update your `claude_desktop_config.json`:
 
 ```json
-// hydra.json
 {
-  "$schema": "https://hydra.mcp.dev/schema.json",
-  "command": "python",
-  "args": ["server.py"],
-  "env_file": ".env",
-  "watch": {
-    "paths": ["./src"],
-    "ignore_files": [".gitignore"]
+  "mcpServers": {
+    "my-server": {
+      "command": "hydra",
+      "args": [
+        "run",
+        "--command", "node server.js",
+        "--watch", "src/",
+        "--name", "my-server"
+      ]
+    }
   }
 }
 ```
 
-### 2. Run
-```bash
-./bin/hydra run
-```
-
 ## Troubleshooting
+
 | Issue | Solution |
 | :--- | :--- |
-| `Namespace collision` | Disable conflicting tools in `hydra.json` or rename them in your server. |
-| `Crash loop` | Use `hydra_status` tool to check logs and errors. |
+| `hydra: command not found` | Ensure `/usr/local/bin` (or your build path) is in your `$PATH`. |
+| Server stuck in `FAILED` | Use `hydra recover` or call `hydra_force_restart` tool via Claude. |
+| Logs are missing | Check `hydra_logs` to see the child server's `stderr` output. |

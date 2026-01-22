@@ -1,46 +1,69 @@
 # API Reference
 
-## Injectable Tools (hydra_*)
+> [!NOTE]
+> Hydra injects specialized meta-tools into the MCP server's tool list. These tools allow the AI Client to inspect and control the supervisor directly.
 
-Hydra injects these tools into the MCP session. They are available to the AI client.
+## Injectable Tools
 
-### `hydra_restart`
-> [!TIP]
-> Use this tool when the server is misbehaving or needs a fresh start.
-
-- **Description:** Manually restart the MCP server supervised by Hydra.
-- **Arguments:**
-  | Name | Type | Description | Required |
-  | :--- | :--- | :--- | :--- |
-  | `reason` | string | Optional reason for restart (logged for debugging) | No |
-- **Returns:** Status object (`{ success: true, state: "RUNNING" }`)
+All Hydra tools are prefixed with `hydra_` to avoid naming collisions with the child server's tools.
 
 ### `hydra_status`
 > [!TIP]
-> Use this tool to debug why a server is crashing or not responding.
+> Use this tool to verify if the server is healthy or to debug why a restart occurred.
 
-- **Description:** Get current status of Hydra supervisor and child server.
-- **Arguments:** None
-- **Returns:** Status object (PID, uptime, restarts, errors).
+- **Description:** Returns a snapshot of the current supervisor and child process state.
+- **Arguments:** None.
+- **Returns:** An object containing:
+  - `state`: Current state (`STOPPED`, `RUNNING`, `RESTARTING`, `FAILED`).
+  - `pid`: OS Process ID of the child server.
+  - `uptime`: Human-readable uptime (e.g., `2m 45s`).
+  - `restarts`: Number of restarts in the current window.
+  - `queue_size`: Number of requests currently queued during a restart.
+  - `last_error`: The last error message that caused a failure (if any).
+
+### `hydra_restart`
+- **Description:** Manually triggers a graceful restart of the child server.
+- **Arguments:**
+  | Name | Type | Description | Required |
+  | :--- | :--- | :--- | :--- |
+  | `reason` | string | Optional text explaining why the restart was triggered. | No |
+- **Returns:** Success confirmation message.
 
 ### `hydra_logs`
-> [!TIP]
-> Use this tool to see the last 50 lines of `stderr` from the child process.
+> [!IMPORTANT]
+> This tool only retrieves logs captured from the child's `stderr`. Valid JSON-RPC traffic on `stdout` is not included.
 
-- **Description:** Retrieve recent stderr logs from child server.
+- **Description:** Retrieves the most recent log lines from the child process.
 - **Arguments:**
   | Name | Type | Description | Required |
   | :--- | :--- | :--- | :--- |
-  | `lines` | number | Number of lines (default: 50, max: 500) | No |
-- **Returns:** Object containing list of log lines.
+  | `lines` | number | Number of recent log lines to retrieve (Max: 500). | No |
+- **Returns:** An array of log entries with timestamps.
 
 ### `hydra_force_restart`
-> [!WARNING]
-> Only use this if the server is in a `FAILED` state (crash loop).
-
-- **Description:** Force restart even if in FAILED state. Resets restart counter.
+- **Description:** Forces a restart of the child server, even if it is currently in the `FAILED` state (e.g., due to a crash loop).
 - **Arguments:**
   | Name | Type | Description | Required |
   | :--- | :--- | :--- | :--- |
-  | `confirm` | boolean | Must be `true` | Yes |
-- **Returns:** Status object.
+  | `confirm` | boolean | Must be set to `true` to acknowledge the force operation. | Yes |
+- **Returns:** Success confirmation message.
+
+## CLI API
+
+Hydra provides a comprehensive CLI for local management and debugging.
+
+### `hydra run`
+- **Purpose:** Starts the supervisor and child server.
+- **File Path:** `internal/cli/run.go`
+
+### `hydra status`
+- **Purpose:** Displays the real-time status of a running Hydra instance.
+- **File Path:** `internal/cli/status.go`
+
+### `hydra logs`
+- **Purpose:** Streams logs from the supervisor or child server.
+- **File Path:** `internal/cli/logs.go`
+
+### `hydra recover`
+- **Purpose:** Resets a server from the `FAILED` state to `STOPPED`.
+- **File Path:** `internal/cli/recover.go`
